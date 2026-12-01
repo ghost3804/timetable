@@ -237,6 +237,8 @@ function generate() {
   if (!st.start) return msg('개강일을 입력해 주세요.');
   if (!st.periods.length) return msg('수업 교시를 하나 이상 골라 주세요.');
   if (!st.weekdays.length) return msg('수업 요일을 하나 이상 골라 주세요.');
+  const needSel = S.subjects.filter(s => s.rsplit && splitOf(s).some(x => !x.t || !x.r));
+  if (needSel.length) return msg(`강의실을 나눈 과목은 줄마다 교사와 강의실을 모두 골라 주세요: ${needSel.map(s => s.name).join(', ')}`);
   S.holidays = readHolidays(); ensureOrder();
   const T = periodTable(st.lunchAfter), avoid = !!(S.ref && S.ref.length) && $('#avoid').checked;
   const fx = placeFixed(st);
@@ -266,7 +268,8 @@ function generate() {
   const ok = (dk, p, i) => {
     if (!avoid) return true;
     const s = S.subjects[i], t0 = T.byP[p].s;
-    if (conflictAt(dk, t0, '', subjRoom(s)).length) return false;                 // 강의실이 겹치면 안 됨
+    const rooms = s.rsplit ? [...new Set(splitOf(s).map(x => x.r))] : [subjRoom(s)];
+    if (rooms.every(r => conflictAt(dk, t0, '', r).length)) return false;          // 강의실이 겹치면 안 됨(나눈 강의실은 하나라도 비면 통과)
     const r = matchRule(i, dk, p, st.lunchAfter, rules), t = r ? r.t : (tq[i][0] || s.teacher);
     if (!teacherClash(dk, t0, t)) return true;
     return autoSub && subCands(s, t).some(x => !teacherClash(dk, t0, x));          // 다른 등록 교사로 대체 가능하면 통과
@@ -295,6 +298,9 @@ function generate() {
   if (left()) return msg('편성 기간이 너무 깁니다. 교시·요일 설정이나 기준 시간표 겹침을 확인해 주세요.');
   const fxLast = Object.keys(fx.placed).map(k => k.split('|')[0]).sort().pop();
   if (fxLast && (!last || parseD(fxLast) > last)) last = parseD(fxLast);
+  // 강의실을 나눴거나 '하루 안에서 번갈아'인 과목은 나눈 몫대로 교사·강의실을 다시 배정
+  const keysAll = Object.keys(lessons).sort(keyCmp);
+  S.subjects.forEach(s => { if (s.rsplit || (s.smode === 'alt' && splitOf(s).length > 1)) distribute(s, keysAll.filter(k => lessons[k] === s.idx), lt, lr, lock); });
   S.lessons = lessons; S.lt = lt; S.lr = lr; S.lock = lock; S.endDate = last; S.rangeEnd = last; S.settings = st;
   S.manT = {}; const ar = applyRules();
   buildDays(); refreshAll(true);
