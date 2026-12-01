@@ -262,17 +262,12 @@ function generate() {
     S.order.forEach(i => { if (inAm(S.subjects[i])) for (let k = 0; k < nAm[i]; k++) q.am.push(i); });
     S.orderPm.forEach(i => { if (inPm(S.subjects[i])) for (let k = 0; k < tq[i].length - nAm[i]; k++) q.pm.push(i); });
   } else S.order.forEach(i => { for (let k = 0; k < tq[i].length; k++) q.any.push(i); });
-  const autoSub = avoid && $('#autoSub').checked, rules = liveRules('t'), rrules = liveRules('r');
-  // 편성 중 하루 중 순서: 그날 앞 교시에 이미 놓인 같은 과목 수 + 1 (마지막 시간은 아직 모름)
-  const genOrd = (dk, p, i) => { const h = +p <= st.lunchAfter ? 'am' : 'pm', o = { all: [1, null], [h]: [1, null] };
-    for (let q = 1; q < +p; q++) if (lessons[dk + '|' + q] === i) { o.all[0]++; if ((q <= st.lunchAfter ? 'am' : 'pm') === h) o[h][0]++; }
-    return o; };
+  const autoSub = avoid && $('#autoSub').checked, rules = liveRules();
   const ok = (dk, p, i) => {
     if (!avoid) return true;
-    const s = S.subjects[i], t0 = T.byP[p].s, go = genOrd(dk, p, i);
-    const rr = rrules.length ? matchRule(i, dk, p, st.lunchAfter, rrules, go) : null;
-    if (conflictAt(dk, t0, '', rr ? rr.r : subjRoom(s)).length) return false;      // 강의실이 겹치면 안 됨(강의실 규칙 반영)
-    const r = matchRule(i, dk, p, st.lunchAfter, rules, go), t = r ? r.t : (tq[i][0] || s.teacher);
+    const s = S.subjects[i], t0 = T.byP[p].s;
+    if (conflictAt(dk, t0, '', subjRoom(s)).length) return false;                 // 강의실이 겹치면 안 됨
+    const r = matchRule(i, dk, p, st.lunchAfter, rules), t = r ? r.t : (tq[i][0] || s.teacher);
     if (!teacherClash(dk, t0, t)) return true;
     return autoSub && subCands(s, t).some(x => !teacherClash(dk, t0, x));          // 다른 등록 교사로 대체 가능하면 통과
   };
@@ -301,12 +296,11 @@ function generate() {
   const fxLast = Object.keys(fx.placed).map(k => k.split('|')[0]).sort().pop();
   if (fxLast && (!last || parseD(fxLast) > last)) last = parseD(fxLast);
   S.lessons = lessons; S.lt = lt; S.lr = lr; S.lock = lock; S.endDate = last; S.rangeEnd = last; S.settings = st;
-  S.manT = {}; S.manR = {}; S.ruleR = {}; const ar = applyRules();
+  S.manT = {}; const ar = applyRules();
   buildDays(); refreshAll(true);
   const notes = [];
   if (ar.nr) notes.push(`교사 규칙으로 ${ar.nr}칸 교사 지정`);
   if (ar.ns) notes.push(`겹쳐서 다른 교사로 대체 ${ar.ns}칸`);
-  if (ar.nrr) notes.push(`강의실 규칙으로 ${ar.nrr}칸 강의실 지정`);
   if (Object.keys(fx.placed).length) notes.push(`고정일정 ${Object.keys(fx.placed).length}칸을 먼저 넣었습니다`);
   if (avoid && skipped) notes.push(`기준 시간표와 겹쳐 비워 둔 칸 ${skipped}개`);
   if (fx.warn.length) notes.push('⚠ ' + fx.warn.slice(0, 3).join(' / ') + (fx.warn.length > 3 ? ` 외 ${fx.warn.length - 3}건` : ''));
@@ -331,8 +325,8 @@ function shiftStart() {
   const newHol = readHolidays(), nd = []; let guard = 0;
   for (let d = parseD(ns); nd.length < n + 400 && guard++ < 3000; d = addD(d, 1)) if (isClass(d, newHol)) nd.push(dkey(d));
   const ps = [...new Set([...st.periods, ...free.map(k => +k.split('|')[1])])].sort((a, b) => a - b);
-  const L = {}, Tt = {}, R = {}, K = {}, M = {}, oM = S.manT || {}, MR = {}, RR = {}, oMR = S.manR || {}, oRR = S.ruleR || {};
-  keys.filter(k => lock[k]).forEach(k => { L[k] = S.lessons[k]; if (S.lt[k] !== undefined) Tt[k] = S.lt[k]; if (S.lr && S.lr[k]) R[k] = S.lr[k]; K[k] = 1; if (oM[k]) M[k] = 1; if (oMR[k]) MR[k] = 1; });
+  const L = {}, Tt = {}, R = {}, K = {}, M = {}, oM = S.manT || {};
+  keys.filter(k => lock[k]).forEach(k => { L[k] = S.lessons[k]; if (S.lt[k] !== undefined) Tt[k] = S.lt[k]; if (S.lr && S.lr[k]) R[k] = S.lr[k]; K[k] = 1; if (oM[k]) M[k] = 1; });
   // 새 자리: 수업일 순번·교시 그대로. 고정 칸과 부딪히면 다음 빈 칸으로 밀어냄
   const seq = []; nd.forEach(dk => ps.forEach(p => seq.push(dk + '|' + p)));
   const pos = Object.fromEntries(seq.map((k, j) => [k, j]));
@@ -345,10 +339,10 @@ function shiftStart() {
     if (j >= seq.length) return msg('새 개강일로 옮길 자리를 찾지 못했습니다.');
     if (j !== j0 || pos[nd[ord[dk]] + '|' + p] < floor) bumped++;
     const k2 = seq[j]; floor = j + 1;
-    L[k2] = S.lessons[k]; if (S.lt[k] !== undefined) Tt[k2] = S.lt[k]; if (S.lr && S.lr[k]) R[k2] = S.lr[k]; if (oM[k]) M[k2] = 1; if (oMR[k]) MR[k2] = 1; if (oRR[k]) RR[k2] = 1;
+    L[k2] = S.lessons[k]; if (S.lt[k] !== undefined) Tt[k2] = S.lt[k]; if (S.lr && S.lr[k]) R[k2] = S.lr[k]; if (oM[k]) M[k2] = 1;
   }
   const rOrd = Object.keys(ord).filter(x => x <= dkey(S.rangeEnd || S.endDate)).length - 1;
-  S.lessons = L; S.lt = Tt; S.lr = R; S.lock = K; S.manT = M; S.manR = MR; S.ruleR = RR; S.subst = {}; S.holidays = newHol; S.settings = { ...st, start: ns };
+  S.lessons = L; S.lt = Tt; S.lr = R; S.lock = K; S.manT = M; S.subst = {}; S.holidays = newHol; S.settings = { ...st, start: ns };
   recalcEnd(); S.rangeEnd = rOrd >= 0 && nd[rOrd] && parseD(nd[rOrd]) > S.endDate ? parseD(nd[rOrd]) : S.endDate;
   buildDays(); refreshAll(true);
   msg(`편성은 그대로 두고 개강일을 ${os} → ${ns}(으)로 옮겼습니다.${Object.keys(K).length ? ` 고정 칸 ${Object.keys(K).length}개는 제자리${bumped ? `, 고정 칸을 피해 밀린 칸 ${bumped}개` : ''}.` : ''} 수료일 ${dkey(S.endDate)}`);
@@ -501,7 +495,7 @@ async function onElecImport(file, opt = {}) {
   });
   if (!fromPlan) S.plan.totalHours = S.subjects.reduce((a, s) => a + s.hours, 0);
   if (!fromPlan) S.subjects.forEach((s, j) => s.half = j < Math.ceil(S.subjects.length / 2) ? 'am' : 'pm');   // 운영계획서와 같은 기본값: 앞쪽 절반 오전, 나머지 오후
-  S.order = S.subjects.map(s => s.idx); S.orderPm = null; S.manT = {}; S.manR = {}; S.ruleR = {}; S.subst = {}; if (!fromPlan) S.trules = [];
+  S.order = S.subjects.map(s => s.idx); S.orderPm = null; S.manT = {}; S.subst = {}; if (!fromPlan) S.trules = [];
   // 화면 조건 맞추기
   const days = [...new Set(cells.map(c => c.k.split('|')[0]))].sort();
   const perDay = {}; cells.forEach(c => { const [d, p] = c.k.split('|'); (perDay[d] = perDay[d] || new Set()).add(+p); });
@@ -535,67 +529,32 @@ async function onElecImport(file, opt = {}) {
   if (warn.length) setTimeout(() => msg('⚠ ' + warn.join(' / ')), 4600);
 }
 
-/* ---------- 교사·강의실 규칙 표 · 겹침 자동 대체 ----------
-   규칙: { k: 't'(교사)|'r'(강의실), i: 과목 번호(-1 = 모든 과목), days: [요일 번호] (비면 모든 요일), h: 'all'|'am'|'pm',
-           o: 하루 중 순서('all'|1~8|'last'|'odd'|'even'), t: 교사, r: 강의실 }
-   교사 규칙과 강의실 규칙은 따로 봄. 각각 위에서부터 처음 맞는 규칙 하나를 씀.
-   우선순위: 고정 칸 > 직접(두 번 클릭) 바꾼 칸 > 규칙 > 과목 기본값
-   하루 중 순서 = 그날 그 과목 수업 중 몇 번째 시간인지(시간대를 오전/오후로 고르면 그 시간대 안에서 셈) */
-const ruleKind = r => r.k === 'r' ? 'r' : 't';
-const liveRules = (kind = 't') => (S.trules || []).filter(r => ruleKind(r) === kind && (kind === 'r' ? r.r : r.t) && (r.i === -1 || S.subjects[r.i]));
-const ORD_OPTS = [['all', '모든 시간'], ['1', '1번째 시간'], ['2', '2번째 시간'], ['3', '3번째 시간'], ['4', '4번째 시간'], ['5', '5번째 시간'], ['6', '6번째 시간'], ['7', '7번째 시간'], ['8', '8번째 시간'], ['last', '마지막 시간'], ['odd', '홀수번째 (1·3·5…)'], ['even', '짝수번째 (2·4·6…)']];
-// 칸마다 { all: [n번째, 그날 전체], am: [...], pm: [...] }
-function dayOrd(lessons, la) {
-  const g = {}, out = {};
-  Object.keys(lessons).sort(keyCmp).forEach(k => { const [dk, p] = k.split('|'), i = lessons[k];
-    ['all', +p <= la ? 'am' : 'pm'].forEach(sc => { const id = dk + '|' + i + '|' + sc; (g[id] = g[id] || []).push(k); }); });
-  Object.entries(g).forEach(([id, arr]) => { const sc = id.slice(id.lastIndexOf('|') + 1); arr.forEach((k, j) => { (out[k] = out[k] || {})[sc] = [j + 1, arr.length]; }); });
-  return out;
-}
-const ordOk = (o, nt) => {
-  if (o === undefined || o === 'all') return true; if (!nt) return false; const [n, tot] = nt;
-  return o === 'last' ? tot != null && n === tot : o === 'odd' ? n % 2 === 1 : o === 'even' ? n % 2 === 0 : n === +o;
-};
-function matchRule(i, dk, p, la, rules, ord) {
+/* ---------- 교사 규칙 표 · 겹침 자동 대체 ----------
+   규칙: { i: 과목 번호(-1 = 모든 과목), days: [요일 번호] (비면 모든 요일), h: 'all'|'am'|'pm', t: 교사 }
+   위에서부터 처음 맞는 규칙 하나를 씀. 우선순위: 고정 칸 > 직접(두 번 클릭) 바꾼 칸 > 규칙 > 과목 기본 교사 */
+const liveRules = () => (S.trules || []).filter(r => r.t && (r.i === -1 || S.subjects[r.i]));
+function matchRule(i, dk, p, la, rules) {
   const wd = parseD(dk).getDay();
-  return (rules || liveRules()).find(r => (r.i === -1 || r.i === i) && (!r.days || !r.days.length || r.days.includes(wd)) && (r.h === 'all' || (r.h === 'am') === (+p <= la))
-    && ordOk(r.o, ord && ord[r.h === 'am' || r.h === 'pm' ? r.h : 'all']));
+  return (rules || liveRules()).find(r => (r.i === -1 || r.i === i) && (!r.days || !r.days.length || r.days.includes(wd)) && (r.h === 'all' || (r.h === 'am') === (+p <= la)));
 }
 const teacherClash = (dk, t0, t) => !!t && conflictAt(dk, t0, t, '').length > 0;
 const subCands = (s, cur) => [...new Set([...regT(s), ...splitOf(s).map(x => x.t), ...(allowOut() ? allTeachers() : [])])].filter(x => x && x !== cur);
-// 강의실 규칙: 화면을 다시 그릴 때마다(칸을 옮긴 뒤에도) 자동으로 다시 맞춤. 고정 칸·직접 바꾼 강의실은 그대로
-function applyRoomRules() {
-  if (!S.settings) return 0;
-  const rules = liveRules('r'); S.ruleR = S.ruleR || {}; S.manR = S.manR || {};
-  if (!rules.length && !Object.keys(S.ruleR).length) return 0;
-  const la = S.settings.lunchAfter, ord = rules.length ? dayOrd(S.lessons, la) : {}; let n = 0;
-  Object.keys(S.lessons).forEach(k => {
-    if (isLocked(k) || S.manR[k]) { delete S.ruleR[k]; return; }
-    const [dk, p] = k.split('|'), r = rules.length ? matchRule(S.lessons[k], dk, p, la, rules, ord[k]) : null;
-    if (r) { (S.lr = S.lr || {})[k] = r.r; S.ruleR[k] = 1; n++; }
-    else if (S.ruleR[k]) { if (S.lr) delete S.lr[k]; delete S.ruleR[k]; }   // 규칙에서 벗어난 칸은 과목 강의실로
-  });
-  Object.keys(S.ruleR).forEach(k => { if (S.lessons[k] === undefined) delete S.ruleR[k]; });
-  return n;
-}
 // 지금 편성에 규칙을 적용하고, 기준 시간표와 교사가 겹치면 다른 교사로 대체
 function applyRules() {
-  const st = S.settings, rules = liveRules('t'), T = periodTable(st.lunchAfter);
+  const st = S.settings, rules = liveRules(), T = periodTable(st.lunchAfter);
   const autoSub = !!(S.ref && S.ref.length) && $('#autoSub').checked && $('#avoid').checked;
-  const ord = rules.some(r => r.o && r.o !== 'all') ? dayOrd(S.lessons, st.lunchAfter) : {};
   S.subst = {}; S.manT = S.manT || {}; let nr = 0, ns = 0, nf = 0;
   lessonKeysSorted().forEach(k => {
     if (isLocked(k) || S.manT[k]) return;
     const [dk, p] = k.split('|'), i = S.lessons[k], s = S.subjects[i];
-    const r = matchRule(i, dk, p, st.lunchAfter, rules, ord[k]);
+    const r = matchRule(i, dk, p, st.lunchAfter, rules);
     if (r) { if (S.lt[k] !== r.t) nr++; S.lt[k] = r.t; }
     if (autoSub && T.byP[p] && teacherClash(dk, T.byP[p].s, S.lt[k])) {
       const alt = subCands(s, S.lt[k]).find(x => !teacherClash(dk, T.byP[p].s, x));
       if (alt) { S.lt[k] = alt; S.subst[k] = 1; ns++; } else nf++;
     }
   });
-  const nrr = applyRoomRules();
-  return { nr, ns, nf, nrr };
+  return { nr, ns, nf };
 }
 // [지금 편성에 규칙 적용]: 고정 칸·직접 바꾼 칸은 두고, 나머지는 과목 기본 교사로 되돌린 뒤 규칙·대체를 다시 적용
 function reapplyRules() {
@@ -603,7 +562,7 @@ function reapplyRules() {
   const keep = {}; Object.keys(S.lessons).forEach(k => { if (isLocked(k) || (S.manT || {})[k]) keep[k] = S.lt[k]; });
   assignTeachers(); Object.assign(S.lt, keep);
   const r = applyRules(); S.edited = true; refreshAll(false);
-  msg(`규칙 적용: 교사 지정 ${r.nr}칸${r.ns ? ` · 겹쳐서 대체 ${r.ns}칸` : ''}${r.nf ? ` · 대체할 교사가 없어 겹친 채 남은 칸 ${r.nf}개` : ''}${r.nrr ? ` · 강의실 규칙 ${r.nrr}칸` : ''} (고정 칸·직접 바꾼 칸은 그대로)`);
+  msg(`규칙 적용: 교사 지정 ${r.nr}칸${r.ns ? ` · 겹쳐서 대체 ${r.ns}칸` : ''}${r.nf ? ` · 대체할 교사가 없어 겹친 채 남은 칸 ${r.nf}개` : ''} (고정 칸·직접 바꾼 칸은 그대로)`);
 }
 function renderRules() {
   const body = $('#ruleBody'); if (!body) return;
@@ -611,65 +570,23 @@ function renderRules() {
   const subjOpt = cur => `<option value="-1"${cur === -1 ? ' selected' : ''}>(모든 과목)</option>` + S.subjects.map(s => `<option value="${s.idx}"${s.idx === cur ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
   const tOpt = (i, cur) => { const s = S.subjects[i], base = i < 0 || allowOut() ? allTeachers() : [...regT(s), ...splitOf(s).map(x => x.t)];
     return [...new Set([...base, cur].filter(Boolean))].map(t => `<option${t === cur ? ' selected' : ''}>${esc(t)}</option>`).join(''); };
-  const rOpt = cur => [...new Set([...allRooms(), $('#room').value, ...S.subjects.map(s => s.room), cur].filter(Boolean))].map(x => `<option${x === cur ? ' selected' : ''}>${esc(x)}</option>`).join('');
-  body.innerHTML = R.length ? R.map((r, j) => { const k = ruleKind(r); return `<tr class="${k === 'r' ? 'rRoom' : ''}">
-    <td class="num">${j + 1}</td><td><select class="rK" data-j="${j}"><option value="t"${k === 't' ? ' selected' : ''}>교사</option><option value="r"${k === 'r' ? ' selected' : ''}>강의실</option></select></td>
-    <td><select class="rS" data-j="${j}">${subjOpt(r.i)}</select></td>
+  body.innerHTML = R.length ? R.map((r, j) => `<tr>
+    <td class="num">${j + 1}</td><td><select class="rS" data-j="${j}">${subjOpt(r.i)}</select></td>
     <td class="chks">${[1, 2, 3, 4, 5, 6, 0].filter(d => d >= 1 && d <= 5 || (S.settings ? S.settings.weekdays : settings().weekdays).includes(d) || (r.days || []).includes(d)).map(d => `<label><input type="checkbox" class="rD" data-j="${j}" value="${d}" ${(r.days || []).includes(d) ? 'checked' : ''}>${WD[d]}</label>`).join('')}</td>
     <td><select class="rH" data-j="${j}">${[['all', '오전·오후'], ['am', '오전'], ['pm', '오후']].map(([v, n]) => `<option value="${v}"${r.h === v ? ' selected' : ''}>${n}</option>`).join('')}</select></td>
-    <td><select class="rO" data-j="${j}">${ORD_OPTS.map(([v, n]) => `<option value="${v}"${String(r.o || 'all') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></td>
-    <td>${k === 'r' ? `<select class="rR" data-j="${j}">${rOpt(r.r)}</select>` : `<select class="rT" data-j="${j}">${tOpt(r.i, r.t)}</select>${r.i >= 0 && isUnreg(S.subjects[r.i], r.t) ? ' <span class="unregTag">등록 외</span>' : ''}`}</td>
-    <td><button type="button" class="tDel" data-j="${j}" title="이 규칙 빼기">×</button> <button type="button" class="tAdd rUp" data-j="${j}" title="위로">▲</button></td></tr>`; }).join('')
-    : '<tr><td colspan="8" class="hint">아직 규칙이 없습니다. 예) 강의실 · 재량교과 · 1번째 시간 · 이론강의실 / 강의실 · 재량교과 · 2번째 시간 · 실습장 처럼 정하세요.</td></tr>';
-  const defT = i => { const s = S.subjects[i]; return i < 0 ? (allTeachers()[0] || '') : (regT(s)[0] || s.teacher); };
-  $$('#ruleBody .rK').forEach(e => e.onchange = () => { const r = R[+e.dataset.j]; r.k = e.value;
-    if (r.k === 'r' && !r.r) r.r = r.i >= 0 ? subjRoom(S.subjects[r.i]) : $('#room').value; if (r.k === 't' && !r.t) r.t = defT(r.i); renderRules(); });
-  $$('#ruleBody .rS').forEach(e => e.onchange = () => { const r = R[+e.dataset.j]; r.i = +e.value; const s = S.subjects[r.i];
-    if (ruleKind(r) === 't' && r.i >= 0 && !allowOut() && !regT(s).includes(r.t)) r.t = defT(r.i); renderRules(); });
+    <td><select class="rT" data-j="${j}">${tOpt(r.i, r.t)}</select>${r.i >= 0 && isUnreg(S.subjects[r.i], r.t) ? ' <span class="unregTag">등록 외</span>' : ''}</td>
+    <td><button type="button" class="tDel" data-j="${j}" title="이 규칙 빼기">×</button> <button type="button" class="tAdd rUp" data-j="${j}" title="위로">▲</button></td></tr>`).join('')
+    : '<tr><td colspan="6" class="hint">아직 규칙이 없습니다. [+ 규칙 추가]를 눌러 예) 스프레드시트기초 · 화·목 · 오전·오후 · 최혜진 처럼 정하세요.</td></tr>';
+  $$('#ruleBody .rS').forEach(e => e.onchange = () => { const r = R[+e.dataset.j]; r.i = +e.value; const s = S.subjects[r.i]; if (r.i >= 0 && !allowOut() && !regT(s).includes(r.t)) r.t = regT(s)[0] || s.teacher; renderRules(); });
   $$('#ruleBody .rD').forEach(e => e.onchange = () => { const r = R[+e.dataset.j]; r.days = $$(`#ruleBody .rD[data-j="${e.dataset.j}"]`).filter(x => x.checked).map(x => +x.value); });
   $$('#ruleBody .rH').forEach(e => e.onchange = () => { R[+e.dataset.j].h = e.value; });
-  $$('#ruleBody .rO').forEach(e => e.onchange = () => { R[+e.dataset.j].o = e.value; });
   $$('#ruleBody .rT').forEach(e => e.onchange = () => { R[+e.dataset.j].t = e.value; renderRules(); });
-  $$('#ruleBody .rR').forEach(e => e.onchange = () => { R[+e.dataset.j].r = e.value; });
   $$('#ruleBody .tDel').forEach(e => e.onclick = () => { R.splice(+e.dataset.j, 1); renderRules(); });
   $$('#ruleBody .rUp').forEach(e => e.onclick = () => { const j = +e.dataset.j; if (j > 0) { [R[j - 1], R[j]] = [R[j], R[j - 1]]; renderRules(); } });
 }
-function addRule(kind) {
+function addRule() {
   if (!S.subjects.length) return msg('운영계획서나 전자시간표를 먼저 넣어 주세요.');
-  const s = S.subjects[0], R = S.trules = S.trules || [];
-  if (kind === 'r') R.push({ k: 'r', i: s.idx, days: [], h: 'all', o: '1', r: subjRoom(s) });
-  else R.push({ k: 't', i: s.idx, days: [], h: 'all', o: 'all', t: regT(s)[0] || s.teacher });
-  renderRules();
-}
-// 칸 두 번 클릭: 이 칸만 교사·강의실 바꾸기
-function cellEdit(td, k) {
-  closeMenu(); const old = $('#cellEdit'); if (old) old.remove();
-  const s = S.subjects[S.lessons[k]]; if (!s) return;
-  const [dk, p] = k.split('|'), curT = lessonT(k), curR = lessonR(k);
-  const ts = [...new Set([curT, ...regT(s), ...splitOf(s).map(x => x.t), ...(allowOut() ? allTeachers() : [])])].filter(Boolean);
-  const rs = [...new Set([curR, subjRoom(s), $('#room').value, ...allRooms()])].filter(Boolean);
-  const how = (S.manR || {})[k] ? '직접 바꾼 강의실' : (S.ruleR || {})[k] ? '강의실 규칙' : '';
-  const m = document.createElement('div'); m.id = 'cellEdit';
-  m.innerHTML = `<div><b>${esc(s.name)}</b> <small>${fmtK(dk)} ${p}교시</small></div>
-    <label>교사 <select id="ceT">${ts.map(t => `<option${t === curT ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
-    <label>강의실 <select id="ceR">${rs.map(r => `<option${r === curR ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select>${how ? ` <small class="ceHow">(${how})</small>` : ''}</label>
-    <div class="ceBtns"><button type="button" class="bbtn" id="ceOk">확인</button> <button type="button" class="bbtn" id="ceNo">취소</button>${(S.manR || {})[k] ? ' <button type="button" class="bbtn" id="ceBack" title="직접 바꾼 강의실을 풀고 규칙·과목 강의실로">강의실 되돌리기</button>' : ''}</div>`;
-  const rc = td.getBoundingClientRect();
-  m.style.left = Math.min(rc.left, window.innerWidth - 300) + 'px'; m.style.top = Math.min(rc.bottom + 4, window.innerHeight - 160) + 'px';
-  document.body.appendChild(m);
-  const close = () => { m.remove(); document.removeEventListener('keydown', esc_); document.removeEventListener('mousedown', out); };
-  const esc_ = e => { if (e.key === 'Escape') close(); else if (e.key === 'Enter') $('#ceOk').click(); };
-  const out = e => { if (!m.contains(e.target)) close(); };
-  setTimeout(() => { document.addEventListener('keydown', esc_); document.addEventListener('mousedown', out); }, 0);
-  $('#ceNo').onclick = close;
-  $('#ceOk').onclick = () => {
-    const t = $('#ceT').value, r = $('#ceR').value; let ch = false;
-    if (t !== curT) { S.lt[k] = t; (S.manT = S.manT || {})[k] = 1; if (S.subst) delete S.subst[k]; ch = true; }
-    if (r !== curR) { (S.lr = S.lr || {})[k] = r; (S.manR = S.manR || {})[k] = 1; if (S.ruleR) delete S.ruleR[k]; ch = true; }
-    close(); if (ch) { S.edited = true; refreshAll(false); }
-  };
-  const bk = $('#ceBack'); if (bk) bk.onclick = () => { delete S.manR[k]; if (S.lr) delete S.lr[k]; close(); S.edited = true; refreshAll(false); };
-  $('#ceT').focus();
+  const s = S.subjects[0]; (S.trules = S.trules || []).push({ i: s.idx, days: [], h: 'all', t: regT(s)[0] || s.teacher }); renderRules();
 }
 
 /* ---------- 전체 보기: 과목별 기간 막대(주 단위) + 평가일 ---------- */
@@ -705,8 +622,8 @@ function goWeek(w) {
 }
 const takeCell = k => {   // 칸 하나를 꺼냄(교사·강의실·직접 바꾼 표시 함께)
   const v = S.lessons[k]; if (v === undefined) return null;
-  const it = { i: v, t: lessonT(k), r: lessonR(k), m: !!(S.manT || {})[k], mr: !!(S.manR || {})[k], rr: !!(S.ruleR || {})[k], from: k };
-  delete S.lessons[k]; delete S.lt[k]; if (S.lr) delete S.lr[k]; if (S.manT) delete S.manT[k]; if (S.manR) delete S.manR[k]; if (S.ruleR) delete S.ruleR[k]; if (S.subst) delete S.subst[k]; if (S.lock) delete S.lock[k];
+  const it = { i: v, t: lessonT(k), r: lessonR(k), m: !!(S.manT || {})[k], from: k };
+  delete S.lessons[k]; delete S.lt[k]; if (S.lr) delete S.lr[k]; if (S.manT) delete S.manT[k]; if (S.subst) delete S.subst[k]; if (S.lock) delete S.lock[k];
   return it;
 };
 const putCell = (k, it) => {
@@ -714,7 +631,6 @@ const putCell = (k, it) => {
   if (it.t) S.lt[k] = it.t; else delete S.lt[k];
   S.lr = S.lr || {}; if (it.r && it.r !== subjRoom(s)) S.lr[k] = it.r; else delete S.lr[k];
   if (it.m) (S.manT = S.manT || {})[k] = 1;
-  if (it.mr) (S.manR = S.manR || {})[k] = 1; if (it.rr) (S.ruleR = S.ruleR || {})[k] = 1;
 };
 // 마지막 수업 바로 다음 빈칸(같은 날 남은 교시 → 다음 수업일들). 필요하면 수료일이 늘어남
 function slotAfterLast() {
@@ -872,7 +788,7 @@ function cellMenu(td, e) {
   if (nSel && !S.selK.has(k)) items.push(['ins', `선택한 ${nSel}칸을 여기 앞에 끼워 넣기 (앞뒤 당김)`]);
   if (T.length > 1) items.push(['putall', `보관함 ${T.length}시간 모두 여기 앞에 끼워 넣기 (앞뒤 당김)`]);
   if (nSel) { items.push(['seltray', `선택한 ${nSel}칸 보관함에 넣기`]); items.push(['selend', `선택한 ${nSel}칸 맨 뒤로 보내기`]); items.push(['selclear', '선택 해제']); }
-  if (has) { items.push(['end', '이 칸 맨 뒤로 보내기 (빈 자리는 당겨 채움)']); if (!nSel) items.push(['tray', '이 칸 보관함에 넣기']); items.push(['teacher', '이 칸 교사·강의실 바꾸기']); }
+  if (has) { items.push(['end', '이 칸 맨 뒤로 보내기 (빈 자리는 당겨 채움)']); if (!nSel) items.push(['tray', '이 칸 보관함에 넣기']); items.push(['teacher', '이 칸 교사 바꾸기']); }
   T.forEach((it, j) => items.push(['put' + j, `보관함에서 놓기: ${S.subjects[it.i].name} (${tShort(it.t)})`]));
   if (!items.length) return;
   const m = document.createElement('div'); m.id = 'cellMenu';
@@ -881,7 +797,7 @@ function cellMenu(td, e) {
   m.onclick = ev => { const a = ev.target.closest('button')?.dataset.a; closeMenu(); if (!a) return;
     if (a === 'end') sendToEnd(k); else if (a === 'tray') toTray(k);
     else if (a === 'ins') moveInsert([...S.selK], k); else if (a === 'putall') dropFromTray(k, 'all'); else if (a === 'seltray') selToTray(); else if (a === 'selend') sendToEnd([...S.selK]); else if (a === 'selclear') { S.selK = new Set(); refreshAll(false); }
-    else if (a === 'teacher') cellEdit(td, k);
+    else if (a === 'teacher') td.dispatchEvent(new MouseEvent('dblclick'));
     else if (a.startsWith('put')) dropFromTray(k, +a.slice(3)); };
   setTimeout(() => document.addEventListener('click', closeMenu, { once: true }), 0);
 }
@@ -916,8 +832,7 @@ function bindExtra() {
   }, true);
   document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeMenu(); if (S.selK && S.selK.size) { S.selK = new Set(); refreshAll(false); } } });
   $('#btnRules').onclick = () => { const el = $('#rulePanel'); el.hidden = !el.hidden; $('#btnRules').classList.toggle('on', !el.hidden); renderRules(); };
-  $('#ruleAdd').onclick = () => addRule('t');
-  $('#ruleAddR').onclick = () => addRule('r');
+  $('#ruleAdd').onclick = addRule;
   $('#ruleApply').onclick = reapplyRules;
   $('#allowOut').onchange = () => { renderRules(); if (S.settings) refreshAll(false); };
   $('#btnOverview').onclick = () => { const el = $('#overview'); el.hidden = !el.hidden; $('#btnOverview').classList.toggle('on', !el.hidden); renderOverview(); };

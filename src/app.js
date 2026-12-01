@@ -195,7 +195,7 @@ function buildSubjects() {
     method: (k => k === undefined ? '평가자 체크리스트' : p.methods[k])([norm(s.unit), norm(s.name)].find(k => k in p.methods)),
     half: i < Math.ceil(p.subjects.length / 2) ? 'am' : 'pm', color: COLORS[i % COLORS.length]
   }));
-  S.order = S.subjects.map(s => s.idx); S.orderPm = null; S.trules = []; S.manT = {}; S.manR = {}; S.ruleR = {}; S.subst = {};
+  S.order = S.subjects.map(s => s.idx); S.orderPm = null; S.trules = []; S.manT = {}; S.subst = {};
   canonAll();
 }
 const COLORS = ['#cfe2ff', '#ffe0c2', '#d4f0d4', '#f5d0e6', '#fff1b8', '#d9d2f5', '#c9eef0', '#f2d6c9', '#e2e8c0', '#f0c8c8'];
@@ -250,7 +250,6 @@ function replaceName(cat, from, to) {
     if (S.plan) S.plan.rooms = uniq(S.plan.rooms || []);
     (S.subjects || []).forEach(s => { if (s.room) s.room = sw(s.room); });
     Object.keys(S.lr || {}).forEach(k => S.lr[k] = sw(S.lr[k]));
-    (S.trules || []).forEach(r => { if (r.r) r.r = sw(r.r); });
     const rv = $('#room').value; if (rv === from) { if (![...$('#room').options].some(o => o.value === to)) $('#room').insertAdjacentHTML('beforeend', `<option>${esc(to)}</option>`); $('#room').value = to; }
   }
 }
@@ -259,7 +258,7 @@ function canonAll() {
   if (!S.plan || !S.codes) return;
   const raw = S.plan.raw || (S.plan.raw = { t: [...(S.plan.teachers || [])], r: [...(S.plan.rooms || [])] });
   const usedT = new Set([...(raw.t || []), ...(S.subjects || []).flatMap(s => [...(s.teachers || []), ...splitOf(s).map(x => x.t)]), ...Object.values(S.lt || {}), ...(S.trules || []).map(r => r.t)].filter(Boolean));
-  const usedR = new Set([...(raw.r || []), ...(S.subjects || []).map(s => s.room), ...Object.values(S.lr || {}), ...(S.trules || []).map(r => r.r), $('#room').value].filter(Boolean));
+  const usedR = new Set([...(raw.r || []), ...(S.subjects || []).map(s => s.room), ...Object.values(S.lr || {}), $('#room').value].filter(Boolean));
   usedT.forEach(n => replaceName('t', n, canonName('t', n)));
   usedR.forEach(n => replaceName('r', n, canonName('r', n)));
   (S.subjects || []).forEach(s => s.code = subjCodeOf(s) || s.code || '');
@@ -416,7 +415,7 @@ function buildDays() {
 }
 function refreshAll(scroll) {
   if (!S.settings) return;
-  recalcEnd(); if (typeof applyRoomRules === 'function') applyRoomRules();
+  recalcEnd();
   renderPreview(); renderTotals(); renderEval(); if (typeof renderOverview === 'function') renderOverview();
   $('#result').hidden = false;
   if (scroll) $('#result').scrollIntoView({ behavior: 'smooth' });
@@ -458,9 +457,9 @@ function renderPreview() {
         if (!isSlot(d, r.p)) return `<td class="off"></td>`;
         if (v === undefined) return `<td class="slot empty${ex.includes(r.p) ? ' extra' : ''}" data-k="${k}"></td>`;
         const s = S.subjects[v];
-        const t = lessonT(k), sp = splitOf(s), tj = sp.findIndex(x => x.t === t), R = lessonR(k), rm = R !== $('#room').value || (S.ruleR || {})[k] || (S.manR || {})[k] ? `<br><small class="rm${(S.manR || {})[k] ? ' rmMan' : ''}">${esc(roomShort(R))}</small>` : '';
+        const t = lessonT(k), sp = splitOf(s), tj = sp.findIndex(x => x.t === t), R = lessonR(k), rm = R !== $('#room').value ? `<br><small class="rm">${esc(roomShort(R))}</small>` : '';
         const lk = isLocked(k), cl = lessonClash(k), un = isUnreg(s, t), sb = !!(S.subst && S.subst[k]);
-        const tip = `${s.name} / ${t} / ${R}${lk ? '\n[고정 칸] 드래그로 움직이지 않습니다' : ''}${un ? '\n[등록 외 교사] 운영계획서에 이 과목 교사로 등록되지 않음' : ''}${sb ? '\n[대체] 기준 시간표와 겹쳐 다른 교사로 자동 대체됨' : ''}${(S.manR || {})[k] ? '\n[직접 바꾼 강의실]' : (S.ruleR || {})[k] ? '\n[강의실 규칙]' : ''}${cl.length ? '\n⚠ 겹침: ' + cl.map(c => c.kind + ' — ' + c.label).join('\n   ') : ''}\n(두 번 클릭하면 이 칸 교사·강의실 바꾸기)`;
+        const tip = `${s.name} / ${t} / ${R}${lk ? '\n[고정 칸] 드래그로 움직이지 않습니다' : ''}${un ? '\n[등록 외 교사] 운영계획서에 이 과목 교사로 등록되지 않음' : ''}${sb ? '\n[대체] 기준 시간표와 겹쳐 다른 교사로 자동 대체됨' : ''}${cl.length ? '\n⚠ 겹침: ' + cl.map(c => c.kind + ' — ' + c.label).join('\n   ') : ''}\n(두 번 클릭하면 이 칸 교사 바꾸기)`;
         return `<td class="slot${lk ? ' locked' : ''}${cl.length ? ' clash' : ''}${un ? ' unreg' : ''}${S.selK && S.selK.has(k) ? ' sel' : ''}" data-k="${k}" draggable="${!lk && !S.selMode}" style="background:${s.color}" title="${esc(tip)}">${lk ? '<span class="lk">고정</span>' : ''}${sb ? '<span class="sb">대체</span>' : ''}${esc(s.name)}<br><small class="${sp.length > 1 ? 'tm t' + Math.max(0, tj) : ''}">${esc(tShort(t))}</small>${rm}</td>`;
       }).join('')}</tr>`;
     }).join('');
@@ -497,16 +496,22 @@ function bindDrag() {
       if (a === undefined) delete S.lessons[k2]; else S.lessons[k2] = a;
       if (tb === undefined) delete S.lt[dragK]; else S.lt[dragK] = tb;
       if (ta === undefined) delete S.lt[k2]; else S.lt[k2] = ta;
-      ['manT', 'subst', 'manR', 'ruleR'].forEach(n => { const m = S[n] = S[n] || {}, x = m[dragK], y = m[k2]; if (y) m[dragK] = y; else delete m[dragK]; if (x) m[k2] = x; else delete m[k2]; });
+      ['manT', 'subst'].forEach(n => { const m = S[n] = S[n] || {}, x = m[dragK], y = m[k2]; if (y) m[dragK] = y; else delete m[dragK]; if (x) m[k2] = x; else delete m[k2]; });
       dragK = null; S.edited = true; refreshAll(false);
     });
     // 오른쪽 클릭: 맨 뒤로 보내기 · 보관함에 넣기 · 보관함에서 꺼내 놓기
     td.addEventListener('contextmenu', e => { if (typeof cellMenu === 'function') { e.preventDefault(); cellMenu(td, e); } });
-    // 두 번 클릭: 이 칸만 교사·강의실 바꾸기
+    // 두 번 클릭: 이 칸만 교사 바꾸기 (그 과목 담당 교사 → 다른 교사 순)
     td.addEventListener('dblclick', () => {
       if (S.selMode) return;
-      const k = td.dataset.k; if (S.lessons[k] === undefined) return;
-      cellEdit(td, k);
+      const k = td.dataset.k, v = S.lessons[k]; if (v === undefined) return;
+      const s = S.subjects[v], cur = lessonT(k);
+      const all = [...new Set([cur, ...regT(s), ...splitOf(s).map(x => x.t), ...(allowOut() ? allTeachers() : [])])].filter(Boolean);
+      const sel = document.createElement('select'); sel.className = 'cellSel';
+      sel.innerHTML = all.map(t => `<option ${t === cur ? 'selected' : ''}>${esc(t)}</option>`).join('');
+      td.draggable = false; td.querySelector('small').replaceWith(sel); sel.focus();
+      const done = () => { if (sel.value !== cur) { S.lt[k] = sel.value; (S.manT = S.manT || {})[k] = 1; if (S.subst) delete S.subst[k]; S.edited = true; } refreshAll(false); };
+      sel.onchange = done; sel.onblur = done;
     });
   });
 }
@@ -722,7 +727,7 @@ async function dlEval() {
 /* ---------- 저장 / 불러오기 ---------- */
 function saveJson() {
   if (!needResult()) return;
-  const data = { version: 1, plan: S.plan, codes: S.codes, subjects: S.subjects, settings: S.settings, holidays: $('#holidays').value, lessons: S.lessons, lt: S.lt, lr: S.lr || {}, lock: S.lock || {}, order: S.order, orderPm: S.orderPm, trules: S.trules || [], manT: S.manT || {}, manR: S.manR || {}, ruleR: S.ruleR || {}, subst: S.subst || {}, allowOut: allowOut(), autoSub: $('#autoSub').checked, cmap: S.cmap, tray: S.tray || [], fixedRows: S.fixedRows || [], fixedName: S.fixedName || '', rangeEnd: dkey(S.rangeEnd || S.endDate), room: $('#room').value, courseNo: $('#courseNo').value, courseType: $('#courseType').value };
+  const data = { version: 1, plan: S.plan, codes: S.codes, subjects: S.subjects, settings: S.settings, holidays: $('#holidays').value, lessons: S.lessons, lt: S.lt, lr: S.lr || {}, lock: S.lock || {}, order: S.order, orderPm: S.orderPm, trules: S.trules || [], manT: S.manT || {}, subst: S.subst || {}, allowOut: allowOut(), autoSub: $('#autoSub').checked, cmap: S.cmap, tray: S.tray || [], fixedRows: S.fixedRows || [], fixedName: S.fixedName || '', rangeEnd: dkey(S.rangeEnd || S.endDate), room: $('#room').value, courseNo: $('#courseNo').value, courseType: $('#courseType').value };
   saveBlob(new Blob([JSON.stringify(data)], { type: 'application/json' }), `편성저장_${courseTag()}.json`);
 }
 async function loadJson(file) {
@@ -737,7 +742,7 @@ async function loadJson(file) {
   $('#holidays').value = d.holidays; $('#room').value = d.room; $('#courseNo').value = d.courseNo || ''; $('#courseType').value = d.courseType || '일반';
   S.holidays = readHolidays(); S.settings = st; S.lessons = d.lessons; S.lt = d.lt || {}; S.lr = d.lr || {}; S.lock = d.lock || {};
   S.order = d.order; S.orderPm = d.orderPm; ensureOrder();
-  S.tray = d.tray || []; S.trules = d.trules || []; S.manT = d.manT || {}; S.manR = d.manR || {}; S.ruleR = d.ruleR || {}; S.subst = d.subst || {}; $('#allowOut').checked = !!d.allowOut; $('#autoSub').checked = d.autoSub !== false; renderRules(); S.fixedRows = d.fixedRows || []; S.fixedName = d.fixedName || ''; renderFixedInfo();
+  S.tray = d.tray || []; S.trules = d.trules || []; S.manT = d.manT || {}; S.subst = d.subst || {}; $('#allowOut').checked = !!d.allowOut; $('#autoSub').checked = d.autoSub !== false; renderRules(); S.fixedRows = d.fixedRows || []; S.fixedName = d.fixedName || ''; renderFixedInfo();
   S.subjects.forEach(syncTeacher); if (!d.lt) assignTeachers();
   const ks = Object.keys(S.lessons).map(k => k.split('|')[0]).sort(); S.endDate = parseD(ks[ks.length - 1]); S.rangeEnd = d.rangeEnd ? parseD(d.rangeEnd) : S.endDate; $('#extra').checked = st.extra !== false;
   buildDays(); toggleMode(); refreshAll(true); msg('저장한 편성을 불러왔습니다.');
