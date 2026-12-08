@@ -14,8 +14,8 @@ const findSubject = name => {
 };
 
 /* ---------- 교사 등록 여부 · 오전/오후 시간 ---------- */
-// 운영계획서에 그 과목 훈련교·강사로 등록된 교사 (과목에 없으면 과정 전체 교사)
-const regT = s => (s && s.teachers && s.teachers.length ? s.teachers : (S.plan?.teachers || [])).filter(Boolean);
+// 그 과목 수업 가능 교사: 코드표 승인 강사 → (없으면) 운영계획서에 그 과목 훈련교·강사로 등록된 교사 → (없으면) 과정 전체 교사
+const regT = s => (apprT(s) || (s && s.teachers && s.teachers.length ? s.teachers : (S.plan?.teachers || []))).filter(Boolean);
 const allowOut = () => !!($('#allowOut') && $('#allowOut').checked);
 const isUnreg = (s, t) => { const r = regT(s); return !!t && r.length > 0 && !r.includes(t); };
 // 오전·오후 나눠서: half = 'am' | 'pm' | 'both'(오전 amH시간 + 오후 나머지)
@@ -840,7 +840,7 @@ function bindExtra() {
   $('#btnRules').onclick = () => { const el = $('#rulePanel'); el.hidden = !el.hidden; $('#btnRules').classList.toggle('on', !el.hidden); renderRules(); };
   $('#ruleAdd').onclick = addRule;
   $('#ruleApply').onclick = reapplyRules;
-  $('#allowOut').onchange = () => { renderRules(); if (S.settings) refreshAll(false); };
+  $('#allowOut').onchange = () => { renderRules(); if (S.plan) renderSetup(); if (S.settings) refreshAll(false); };
   $('#btnOverview').onclick = () => { const el = $('#overview'); el.hidden = !el.hidden; $('#btnOverview').classList.toggle('on', !el.hidden); renderOverview(); };
   bindDrop($('#dzElec'), $('#fElec'), f => { $('#elecName').textContent = f.name; onElecImport(f).catch(er => msg('오류: ' + er.message)); $('#fElec').value = ''; });
   $('#btnFixExport').onclick = dlFixedExport;

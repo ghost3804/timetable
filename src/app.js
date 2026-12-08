@@ -166,18 +166,25 @@ function parsePlan(rows) {
 }
 
 function parseCodes(rows) {
-  const c = { teachers: {}, rooms: [], subjects: {}, subjList: [] };
-  let cat = '';
+  // subjT: 교과목 코드 → 그 과목 수업 승인 강사(코드표 D열, 둘째 강사부터는 아래 줄에 과목명 없이 이어짐)
+  const c = { teachers: {}, rooms: [], subjects: {}, subjList: [], subjT: {}, subjTn: {}, roomsDel: [] };
+  let cat = '', last = null;
+  const addT = (code, d) => { const t = d.replace(/\[.*?\]/g, '').trim(); if (t && !c.subjT[code].includes(t)) c.subjT[code].push(t); };
   rows.forEach((r, i) => {
     if (i === 0) return;
-    const a = cellS(r[0]), b = cellS(r[1]), e = cellS(r[4]);
-    if (a) cat = a;
-    if (!b || !e || e === '-') return;
+    const a = cellS(r[0]), b = cellS(r[1]), d = cellS(r[3]), e = cellS(r[4]);
+    if (a) { if (a !== cat) last = null; cat = a; }
+    if (cat === '교과목' && !b && d) { if (last) addT(last, d); return; }   // 이어지는 승인 강사 줄
+    if (cat === '시설' && b && !e) { c.roomsDel.push(b); return; }          // 코드 없음 = 변경신고로 삭제된 시설
+    if (!b || !e || e === '-') { last = null; return; }
     if (cat === '강사') c.teachers[b.replace(/\[.*?\]/g, '').trim()] = e;
     else if (cat === '시설') c.rooms.push({ name: b, code: e });
     else if (cat === '교과목') {
       const m = b.match(/^\((.*?)\)\s*(.*)$/), name = (m ? m[2] : b).trim();
       c.subjects[norm(name)] = e; c.subjList.push({ name, code: e, kind: m ? m[1].trim() : '' });   // 전자시간표 불러오기에서 코드 → 이름
+      c.subjT[e] = c.subjT[e] || []; c.subjTn[norm(name)] = c.subjT[e]; last = e;
+      const u = cellS(r[2]).replace(/^\[.*?\]\s*/, '').trim(); if (u && !c.subjTn[norm(u)]) c.subjTn[norm(u)] = c.subjT[e];   // 능력단위명으로도 찾기
+      if (d) addT(e, d);
     }
   });
   return c;
@@ -196,7 +203,46 @@ function buildSubjects() {
     half: i < Math.ceil(p.subjects.length / 2) ? 'am' : 'pm', color: COLORS[i % COLORS.length]
   }));
   S.order = S.subjects.map(s => s.idx); S.orderPm = null; S.trules = []; S.manT = {}; S.subst = {};
-  canonAll();
+  canonAll(); fitApproved(null, true);
+}
+/* ---------- 코드표 승인 강사 기준 ----------
+   코드표 교과목의 승인 강사 목록을 그 과목의 '수업 가능 교사'로 씀(운영계획서보다 우선).
+   같은 사람이라도 분야마다 코드가 다르므로(성지혜_33865 바리스타 / 성지혜_57843 제과) 이름이 아니라 과목별 승인 코드로 맞춤.
+   - 승인된 교사: 그대로
+   - 같은 사람·다른 코드: 그 과목 승인 코드로 자동으로 바꿈
+   - 승인 목록에 없는 사람: 그대로 두고 주황 테두리(등록 외)로 표시만
+   fresh = 운영계획서를 처음 읽은 직후(아직 사용자가 고른 것이 없음) → 승인 외 교사는 승인 강사로 채움 */
+const apprT = s => {
+  const C = S.codes; if (!s || !C || !C.subjT) return null;
+  const n = C.subjTn || {}, a = (s.code && C.subjT[s.code]) || n[norm(s.name)] || (s.unit ? n[norm(s.unit)] : null);
+  return a && a.length ? [...new Set(a.map(t => canonName('t', t)))] : null;
+};
+function fitApproved(prev, fresh) {
+  if (!S.codes || !S.codes.subjT || !(S.subjects || []).length) { S.apprNote = ''; return; }
+  const out = new Map(), add = [], nos = []; let nCell = 0, nSubj = 0;
+  S.subjects.forEach((s, i) => {
+    const ap = apprT(s); if (!ap) { nos.push(s.name); return; }
+    const fix = t => { if (!t || ap.includes(t)) return t; const m = ap.filter(x => kT(x) === kT(t)); return m.length === 1 ? m[0] : t; };
+    const before = JSON.stringify(splitOf(s));
+    let sp = splitOf(s).map(x => ({ ...x, t: fix(x.t) }));
+    if (fresh) { const used = new Set(sp.map(x => x.t)); sp.forEach(x => { if (!ap.includes(x.t)) { const n = ap.find(a => !used.has(a)) || ap[0]; used.add(n); x.t = n; } }); }
+    if (!s.rsplit) { const m = []; sp.forEach(x => { if (!x.t) x.t = ap[0]; const o = m.find(y => y.t === x.t); if (o) o.h += +x.h || 0; else m.push(x); }); sp = m; }
+    s.tsplit = sp; syncTeacher(s);
+    if (JSON.stringify(sp) !== before) nSubj++;
+    Object.keys(S.lessons || {}).forEach(k => { if (S.lessons[k] !== s.idx) return; const t = S.lt && S.lt[k], f = fix(t); if (f !== t) { S.lt[k] = f; nCell++; } if (f && !ap.includes(f)) out.set(tShort(f), (out.get(tShort(f)) || new Set()).add(s.name)); });
+    sp.forEach(x => { if (x.t && !ap.includes(x.t)) out.set(tShort(x.t), (out.get(tShort(x.t)) || new Set()).add(s.name)); });
+    (S.trules || []).forEach(r => { if (r.i === s.idx) r.t = fix(r.t); });
+    if (prev && prev[i]) ap.filter(t => !prev[i].includes(t)).forEach(t => add.push(`${tShort(t)}(${s.name})`));
+  });
+  const del = (S.codes.roomsDel || []).filter(r => [$('#room').value, ...S.subjects.map(subjRoom), ...Object.values(S.lr || {})].some(x => x && kR(x) === kR(r)));
+  const parts = [`과목 ${S.subjects.length - nos.length}개는 코드표 승인 강사 안에서 배정합니다.`];
+  if (add.length) parts.push(`새로 승인된 강사: ${add.map(esc).join(', ')}`);
+  if (nSubj || nCell) parts.push(`같은 사람의 다른 분야 코드를 그 과목 승인 코드로 맞춤: ${[nSubj ? `과목 ${nSubj}개` : '', nCell ? `칸 ${nCell}개` : ''].filter(Boolean).join(', ')}`);
+  if (out.size) parts.push(`<span class="unregTag">승인 외 교사(주황 테두리, 그대로 둠)</span>: ${[...out].map(([t, ss]) => `${esc(t)}(${[...ss].map(esc).join('·')})`).join(', ')}`);
+  if (nos.length) parts.push(`코드표에 승인 강사가 없어 운영계획서 교사를 쓰는 과목: ${nos.map(esc).join(', ')}`);
+  if (del.length) parts.push(`⚠ 코드표에서 삭제된 강의실을 쓰고 있음: ${del.map(esc).join(', ')}`);
+  S.apprNote = parts.join('<br>');
+  return { add: add.length, nSubj, nCell, out: out.size };
 }
 const COLORS = ['#cfe2ff', '#ffe0c2', '#d4f0d4', '#f5d0e6', '#fff1b8', '#d9d2f5', '#c9eef0', '#f2d6c9', '#e2e8c0', '#f0c8c8'];
 /* ---------- 코드 맞추기: 코드표가 기준 ----------
@@ -315,6 +361,10 @@ function renderSetup() {
   $('#planInfo').innerHTML = `<b>${esc(p.name)}</b> · 교과목 ${p.subjects.length}개 · 총 ${p.totalHours}시간 · 교사 ${p.teachers.map(esc).join(', ') || '-'} · 시설 ${p.rooms.map(esc).join(', ') || '-'}`;
   const tlist = [...new Set([...p.teachers, ...Object.keys(S.codes?.teachers || {})])];
   const tsel = cur => (tlist.length ? tlist : [cur]).map(t => `<option ${t === cur ? 'selected' : ''}>${esc(t)}</option>`).join('');
+  // 과목별 교사 목록: 코드표 승인 강사가 있으면 그 안에서만(‘등록 외 교사도 고를 수 있게’를 켜면 승인 강사 먼저, 나머지 뒤에)
+  const tselFor = s => cur => { const ap = apprT(s); if (!ap) return tsel(cur);
+    const L = [...new Set([...ap, ...(allowOut() ? tlist : []), cur].filter(Boolean))];
+    return L.map(t => `<option value="${esc(t)}" ${t === cur ? 'selected' : ''}>${esc(t)}${ap.includes(t) ? '' : ' (승인 외)'}</option>`).join(''); };
   S.sel = S.sel || new Set();
   const rlist = allRooms();
   const rsel = cur => `<option value="" ${cur ? '' : 'selected'}>(과정 기본 강의실)</option>` + rlist.map(r => `<option ${r === cur ? 'selected' : ''}>${esc(r)}</option>`).join('');
@@ -326,7 +376,7 @@ function renderSetup() {
     <td><input type="checkbox" class="sChk" data-i="${i}" ${S.sel.has(i) ? 'checked' : ''}></td>
     <td><span class="sw" style="background:${s.color}"></span>${i + 1}</td><td>${esc(s.kind)}</td><td>${esc(s.name)}</td>
     <td>${esc(s.ncs ? s.unit : '')}</td><td class="num">${s.hours}</td>
-    <td class="tcell">${teacherCell(s, i, tsel)}</td>
+    <td class="tcell">${teacherCell(s, i, tselFor(s))}</td>
     <td class="rcell">${s.rsplit ? `<div class="rsNote">강의실 나눔<br><small>교사 칸에서 줄마다 교사·강의실·시간 선택</small></div><button type="button" class="tDel rJoin" data-i="${i}" title="강의실 나누기를 풀고 첫 줄 강의실 하나로">나누기 풀기</button>`
       : `<select data-i="${i}" class="rSel">${rsel(s.room || '')}</select><div class="tfoot"><button type="button" class="tAdd rAdd" data-i="${i}" title="이 과목을 강의실 두 곳 이상으로 나눔 — 나눈 줄마다 교사와 강의실을 모두 골라야 함">+ 강의실 나누기</button></div>`}</td>
     <td class="split-only"><select data-i="${i}" class="hSel"><option value="am" ${s.half === 'am' ? 'selected' : ''}>오전</option><option value="pm" ${s.half === 'pm' ? 'selected' : ''}>오후</option><option value="both" ${s.half === 'both' ? 'selected' : ''}>나눠서</option></select>${s.half === 'both'
@@ -363,7 +413,7 @@ function teacherCell(s, i, tsel) {
   const sp = splitOf(s), H = s.hours, sum = sp.reduce((a, x) => a + (+x.h || 0), 0), rs = !!s.rsplit, maxN = rs ? MAX_T + 1 : MAX_T;
   const tOpt = cur => (rs ? `<option value="" ${cur ? '' : 'selected'}>(교사 선택)</option>` : '') + tsel(cur);
   const rOpt = cur => `<option value="" ${cur ? '' : 'selected'}>(강의실 선택)</option>` + [...new Set([...allRooms(), cur].filter(Boolean))].map(r => `<option ${r === cur ? 'selected' : ''}>${esc(r)}</option>`).join('');
-  const rows = sp.map((x, j) => `<div class="trow"><select data-i="${i}" data-j="${j}" class="tSel${rs && !x.t ? ' need' : ''}">${tOpt(x.t)}</select>${rs
+  const rows = sp.map((x, j) => `<div class="trow"><select data-i="${i}" data-j="${j}" class="tSel${rs && !x.t ? ' need' : ''}${isUnreg(s, x.t) ? ' unregSel' : ''}">${tOpt(x.t)}</select>${rs
     ? `<select data-i="${i}" data-j="${j}" class="tR${!x.r ? ' need' : ''}" title="이 몫의 강의실">${rOpt(x.r)}</select>` : ''}${sp.length > 1
     ? `<input type="number" min="0" max="${H}" value="${x.h}" data-i="${i}" data-j="${j}" class="tH">시간<button type="button" class="tDel" data-i="${i}" data-j="${j}" title="이 줄 빼기">×</button>` : ''}</div>`).join('');
   const add = sp.length < maxN ? `<button type="button" class="tAdd" data-i="${i}">${rs ? '+ 교사·강의실 추가' : sp.length === 1 ? '+ 교사 나누기' : '+ 교사 추가'}</button>` : '';
@@ -408,8 +458,8 @@ function bindTeacherCells(tlist) {
   $$('.tcell .tAdd').forEach(e => e.onclick = () => {
     const i = +e.dataset.i, s = S.subjects[i], sp = splitOf(s).map(x => ({ ...x }));
     const have = new Set(sp.map(x => x.t));
-    // 운영계획서에 그 과목 교사로 적힌 사람을 먼저, 없으면 전체 교사 목록에서
-    const next = [...(s.teachers || []), ...tlist].find(t => t && !have.has(t)) || sp[0].t;
+    // 코드표 승인 강사(없으면 운영계획서에 그 과목 교사로 적힌 사람)를 먼저, 없으면 전체 교사 목록에서
+    const next = [...regT(s), ...(apprT(s) && !allowOut() ? [] : tlist)].find(t => t && !have.has(t)) || sp[0].t;
     sp.push(s.rsplit ? { t: '', r: '', h: 0 } : { t: next, h: 0 });
     const hs = evenSplit(s.hours, sp.length); s.tsplit = sp.map((x, j) => ({ ...x, h: hs[j] })); changed(i);
   });
@@ -420,7 +470,8 @@ function checkCodes() {
   S.subjects.forEach(s => { if (!s.code) miss.push(`교과목 '${s.name}'`); splitOf(s).forEach(x => { if (!teacherCode(x.t)) miss.push(`교사 '${x.t}'`); }); });
   [...new Set([$('#room').value, ...S.subjects.map(subjRoom), ...Object.values(S.lr || {})])].forEach(r => { if (!roomCode(r)) miss.push(`시설 '${r}'`); });
   $('#codeWarn').innerHTML = (miss.length ? '⚠ 코드표에서 찾지 못한 항목: ' + [...new Set(miss)].map(esc).join(', ') + ' — <b>[코드 맞추기]</b>에서 직접 골라 주세요.' : '✔ 모든 코드를 찾았습니다.')
-    + ` <button type="button" class="bbtn" id="btnCmap">코드 맞추기 ▾${miss.length ? ` <span class="cmapN">${[...new Set(miss)].length}</span>` : ''}</button>`;
+    + ` <button type="button" class="bbtn" id="btnCmap">코드 맞추기 ▾${miss.length ? ` <span class="cmapN">${[...new Set(miss)].length}</span>` : ''}</button>`
+    + (S.apprNote ? `<div class="apprNote"><b>승인 강사</b> · ${S.apprNote}</div>` : '');
   $('#btnCmap').onclick = () => { const el = $('#cmapPanel'); el.hidden = !el.hidden; renderCmap(); };
   renderCmap();
 }
@@ -501,7 +552,7 @@ function renderPreview() {
         const s = S.subjects[v];
         const t = lessonT(k), sp = splitOf(s), tj = sp.findIndex(x => x.t === t), R = lessonR(k), rm = R !== $('#room').value ? `<br><small class="rm">${esc(roomShort(R))}</small>` : '';
         const lk = isLocked(k), cl = lessonClash(k), un = isUnreg(s, t), sb = !!(S.subst && S.subst[k]);
-        const tip = `${s.name} / ${t} / ${R}${lk ? '\n[고정 칸] 드래그로 움직이지 않습니다' : ''}${un ? '\n[등록 외 교사] 운영계획서에 이 과목 교사로 등록되지 않음' : ''}${sb ? '\n[대체] 기준 시간표와 겹쳐 다른 교사로 자동 대체됨' : ''}${cl.length ? '\n⚠ 겹침: ' + cl.map(c => c.kind + ' — ' + c.label).join('\n   ') : ''}\n(두 번 클릭하면 이 칸 교사 바꾸기)`;
+        const tip = `${s.name} / ${t} / ${R}${lk ? '\n[고정 칸] 드래그로 움직이지 않습니다' : ''}${un ? '\n[등록 외 교사] 코드표(없으면 운영계획서)에 이 과목 승인 강사로 없음' : ''}${sb ? '\n[대체] 기준 시간표와 겹쳐 다른 교사로 자동 대체됨' : ''}${cl.length ? '\n⚠ 겹침: ' + cl.map(c => c.kind + ' — ' + c.label).join('\n   ') : ''}\n(두 번 클릭하면 이 칸 교사 바꾸기)`;
         return `<td class="slot${lk ? ' locked' : ''}${cl.length ? ' clash' : ''}${un ? ' unreg' : ''}${S.selK && S.selK.has(k) ? ' sel' : ''}" data-k="${k}" draggable="${!lk && !S.selMode}" style="background:${s.color}" title="${esc(tip)}">${lk ? '<span class="lk">고정</span>' : ''}${sb ? '<span class="sb">대체</span>' : ''}${esc(s.name)}<br><small class="${sp.length > 1 ? 'tm t' + Math.max(0, tj) : ''}">${esc(tShort(t))}</small>${rm}</td>`;
       }).join('')}</tr>`;
     }).join('');
@@ -777,7 +828,11 @@ function saveJson() {
 async function loadJson(file) {
   const d = JSON.parse(await file.text());
   S.fromElec = false; S.tray = [];
+  // 이번에 코드표를 따로 넣었으면 그 (최신) 코드표를 쓰고, 아니면 저장할 때의 코드표
+  const keepCodes = !!(S.codesLoaded && S.codes), cur = S.codes;
   S.plan = d.plan; S.codes = d.codes; S.subjects = d.subjects; S.order = d.order;
+  const prev = keepCodes ? S.subjects.map(s => regT(s)) : null;   // 저장할 때의 과목별 수업 가능 교사
+  if (keepCodes) S.codes = cur;
   if (d.cmap) ['t', 'r', 's'].forEach(c => S.cmap[c] = { ...S.cmap[c], ...(d.cmap[c] || {}) });
   renderSetup();
   const st = d.settings;
@@ -789,7 +844,10 @@ async function loadJson(file) {
   S.tray = d.tray || []; S.trules = d.trules || []; S.manT = d.manT || {}; S.subst = d.subst || {}; $('#allowOut').checked = !!d.allowOut; $('#autoSub').checked = d.autoSub !== false; renderRules(); S.fixedRows = d.fixedRows || []; S.fixedName = d.fixedName || ''; renderFixedInfo();
   S.subjects.forEach(syncTeacher); if (!d.lt) assignTeachers();
   const ks = Object.keys(S.lessons).map(k => k.split('|')[0]).sort(); S.endDate = parseD(ks[ks.length - 1]); S.rangeEnd = d.rangeEnd ? parseD(d.rangeEnd) : S.endDate; $('#extra').checked = st.extra !== false;
-  buildDays(); toggleMode(); refreshAll(true); msg('저장한 편성을 불러왔습니다.');
+  if (keepCodes) { S.subjects.forEach(s => s.code = ''); canonAll(); }
+  const r = fitApproved(prev); renderSetup();
+  buildDays(); toggleMode(); refreshAll(true); msg('저장한 편성을 불러왔습니다.' + (keepCodes ? ` 먼저 넣은 코드표(${$('#codeName').textContent})로 승인 강사를 맞췄습니다.` : ''));
+  if (r && (r.nCell || r.nSubj || r.out)) setTimeout(() => apprDone(r), 2500);
 }
 
 /* ---------- 화면 연결 ---------- */
@@ -809,11 +867,19 @@ async function onPlan(f) {
 async function onCodes(f) {
   const keepElec = elecKept('코드표');
   if (keepElec === null) return;
+  const prev = (S.subjects || []).map(s => regT(s));   // 바꾸기 전 과목별 수업 가능 교사(새로 승인된 강사 알림용)
   try { S.codes = parseCodes(await readRows(f)); } catch (e) { return msg('코드표를 읽지 못했습니다: ' + e.message); }
-  $('#codeName').textContent = f.name;
-  if (keepElec) return onElecImport(S.elecFile, { silent: true, why: '코드표' });
-  if (S.plan) { S.subjects.forEach(s => s.code = ''); canonAll(); renderSetup(); if (S.settings) refreshAll(false); }
-  const n = unmatchedCount(); if (n) msg(`코드표에서 찾지 못한 이름이 ${n}개 있습니다. [코드 맞추기]에서 직접 골라 주세요.`);
+  $('#codeName').textContent = f.name; S.codesLoaded = true;
+  if (keepElec) { await onElecImport(S.elecFile, { silent: true, why: '코드표' }); apprDone(fitApproved(null)); return; }
+  let r = null;
+  if (S.plan) { S.subjects.forEach(s => s.code = ''); canonAll(); r = fitApproved(prev); renderSetup(); if (S.settings) refreshAll(false); }
+  const n = unmatchedCount(); if (n) msg(`코드표에서 찾지 못한 이름이 ${n}개 있습니다. [코드 맞추기]에서 직접 골라 주세요.`); else apprDone(r);
+}
+// 승인 강사 반영 결과를 짧게 알림(자세한 내용은 코드표 안내 칸)
+function apprDone(r) {
+  if (!r) return;
+  const t = [r.add ? `새 승인 강사 ${r.add}건` : '', r.nCell || r.nSubj ? `코드 맞춤 ${r.nCell ? r.nCell + '칸' : r.nSubj + '과목'}` : '', r.out ? `승인 외 교사 ${r.out}명(주황)` : ''].filter(Boolean);
+  msg('코드표 승인 강사를 반영했습니다.' + (t.length ? ' ' + t.join(' · ') + ' — 자세한 내용은 코드표 안내 칸.' : ''));
 }
 function bindDrop(zone, input, fn) {
   zone.addEventListener('click', () => input.click());
